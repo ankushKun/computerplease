@@ -1,0 +1,140 @@
+# computerplease.dev
+
+`ssh ssh.computerplease.dev`
+
+That’s a persistent Alpine Linux VM, keyed to your SSH key, running inside a Cloudflare Durable Object. The kernel is [unkernel](https://github.com/pithings/unkernel) (by [pi0](https://github.com/pi0)): Linux compiled to WebAssembly, with `kwemu` emulating aarch64. The disk is a SQLite-backed ext4 overlay, so your files are still there after the object hibernates.
+
+A different SSH key gets a different machine. The published host fingerprint for the live demo is `SHA256:7KXGk5GEQX6PiB6rnEeHwavlYdyJki1WfezYlON99Mk`.
+
+It’s a toy. It might vanish.
+
+## How the path works
+
+```
+Spectrum TCP :22
+  → Worker (SSH gateway, Go compiled to wasm)
+    → Durable Object (unkernel + kwemu, Alpine)
+      → SQLite (persistent disk)
+```
+
+[Spectrum](https://developers.cloudflare.com/spectrum/how-to/route-tcp-traffic-to-a-worker/) accepts raw TCP on `ssh.computerplease.dev:22` and hands it to this Worker. The Worker’s `connect()` handler speaks SSH, verifies the client key, and sends the session to `VM.idFromName(fingerprint)`. That Durable Object boots a 64 MiB guest with a 128 MiB disk. There is also a WebSocket fallback at `/ws` for when raw TCP isn’t available (`scripts/ssh-proxy.mjs`).
+
+## The `agent` command
+
+Most coding agents won’t fit in 64 MB of RAM. But the kernel is just running inside a Worker, so a guest command can be a shim that calls out to the JavaScript host. `agent` is the first of those: [Pi Durable](https://github.com/earendil-works/pi) running on [Workers AI](https://developers.cloudflare.com/workers-ai/) in the same Durable Object.
+
+```sh
+agent "create hello.py that prints the date and run it"
+agent -c "now make it print UTC"
+```
+
+The model and its credentials never enter the VM. This flips the usual Workers model: the host is JavaScript, and the guest is native Linux running on a wasm CPU.
+
+Codex is also on the program volume if you bring your own OpenAI API key. A signed-in ChatGPT session from a Worker hits a 403, so don’t expect that path to work as-is.
+
+## Outbound TLS to Cloudflare IPs
+
+Workers [`connect()`](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/#troubleshooting) cannot open sockets to Cloudflare IP ranges. For those destinations only, the Worker terminates TLS 1.3 with a small demo CA, then uses `fetch()`. The CA cert is installed in the guest at `/etc/ssl/computerplease-ca.pem`. Everything else uses a normal outbound socket, and the guest does its own TLS.
+
+If you deploy your own copy, generate a CA with `scripts/gen-mitm-ca.sh` and put the private key in the `MITM_CA_KEY` Worker secret. Don’t reuse the demo CA.
+
+## Limits
+
+| Resource | Limit |
+| --- | --- |
+| Guest memory | 64 MiB |
+| Tenant disk | 128 MiB logical (about 101 MiB free at first boot) |
+| Sessions | Two per VM |
+| New machines | 4 verified new keys per source IP per hour, 500 machines total |
+| Session time | 15 s to authenticate, 30 s to request a session, 2 minutes for first boot, 15 minutes idle, 1 hour lifetime |
+| `agent` | 30 prompts/hour and 150/day per machine, 16 tool turns per prompt, 12 KB of tool output, 60 s default / 300 s max command timeout |
+| Egress | Public IPv4 TCP ports 80 and 443, capped concurrent guest sockets |
+
+unkernel supports one live kernel per isolate thread. If another tenant is already running in the same isolate, a cold start waits briefly and then exits 75.
+
+## Run it locally
+
+You need Node 24+, npm, Go 1.27+, Python 3.11+, OpenSSH, curl, and `mke2fs` from e2fsprogs. On macOS with Homebrew e2fsprogs, set `MKE2FS="$(brew --prefix e2fsprogs)/sbin/mke2fs"`.
+
+You also need the Alpine guest image at `image/alpine-ssh.erofs`. That file is not in this repo (it’s large). Build it with the steps in [Rebuild the Alpine image](#rebuild-the-alpine-image), or copy one you’ve already built into that path.
+
+```sh
+npm ci
+npm run prepare:demo
+umask 077
+mkdir -p .local/production
+test -f .local/production/host || ssh-keygen -q -t ed25519 -N '' -C local-demo-host -f .local/production/host
+scripts/gen-mitm-ca.sh
+cp .dev.vars.example .dev.vars
+# Put the base64 host private key and the PKCS#8 CA key into .dev.vars
+# (GATEWAY_HOST_KEY and MITM_CA_KEY). See .dev.vars.example.
+npm run dev -- --ip 127.0.0.1 --port 8799
+```
+
+Then, in another terminal:
+
+```sh
+ssh -p 2222 -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes \
+  -o HostKeyAlias=box-local -o StrictHostKeyChecking=accept-new \
+  user@127.0.0.1
+```
+
+`scripts/verify-tenants.py` is a local two-key smoke test against that Wrangler process.
+
+## Deploy
+
+1. Use a Workers Paid account with SQLite Durable Objects, and a zone that can run a [Spectrum TCP app pointing at a Worker](https://developers.cloudflare.com/spectrum/how-to/route-tcp-traffic-to-a-worker/). Change the `computerplease.dev` route in `wrangler.jsonc` to your domain.
+2. Build the guest image, then `npm ci`, `npm run prepare:demo`, and `npm run dry-run`.
+3. Generate an SSH host key and a MITM CA. Upload them as Worker secrets. Don’t put either private key in the repo.
+
+   ```sh
+   umask 077
+   mkdir -p .local/production
+   test -f .local/production/host || ssh-keygen -q -t ed25519 -N '' -C box-gateway -f .local/production/host
+   ssh-keygen -lf .local/production/host.pub   # publish this fingerprint
+   scripts/gen-mitm-ca.sh
+   npx wrangler secret put GATEWAY_HOST_KEY   # paste: base64 < .local/production/host
+   npx wrangler secret put MITM_CA_KEY        # paste the contents of src/certs/ca.pkcs8.pem
+   npx wrangler secret put ADMIN_TOKEN        # optional, for /admin/*
+   npm run deploy
+   ```
+
+4. In the zone dashboard: **Spectrum → Create an Application → Workers (tcp)**. Subdomain `ssh`, edge port `22`, origin Worker `computerplease`. Leave edge TLS off. Spectrum passes SSH through to the Worker’s `connect()` handler. Port 2222 in `wrangler.jsonc` is only the local listener.
+
+`ADMIN_TOKEN`, if set, authorizes `GET`/`DELETE /admin/tenants`. The token is a Worker secret; this repo never contains one.
+
+## Rebuild the Alpine image
+
+`image/alpine-ssh.erofs` is a build artifact you produce; it is not in this repo. To build it, you need Linux with Node 24, Zig 0.16, and the [unkernel distro build tools](https://github.com/pithings/unkernel/blob/df6d726/guest/README.md). The patch adds dropbear, bash, and `kw-sshd` to Alpine. The pinned npm package supplies the base kernel used to run Alpine’s package installer, and APK verifies the packages by SHA-256 and Alpine signature.
+
+```sh
+project=$(pwd)
+npm ci
+mkdir -p .local
+git clone https://github.com/pithings/unkernel.git .local/unkernel-image
+cd .local/unkernel-image
+git checkout --detach df6d726178d9f37b141a8f3af5f355cc36590f67
+git apply "$project/image/alpine-ssh-image.patch"
+install -D -m 0755 "$project/image/kw-sshd" guest/distro/alpine/rootfs/usr/sbin/kw-sshd
+KW_BASE_OUT="$project/node_modules/unkernel/dist" \
+  KW_DISTRO_FORMATS=erofs guest/build.sh distro alpine
+install -m 0644 vendor/build/distro/alpine.erofs "$project/image/alpine-ssh.erofs"
+```
+
+Then rerun `npm run prepare:demo`. That step also downloads the pinned Codex 0.172.0 and bubblewrap musl binaries from GitHub releases, verifies their SHA-256, and builds the empty 128 MiB disk seed plus the read-only program volume. Those outputs land in `.local/` and are not committed.
+
+The Worker also pulls `unkernel.wasm` from the `unkernel` npm package at install time. That wasm is likewise not committed here.
+
+## A note on `Atomics.waitAsync`
+
+unkernel can wake a short `poll_oneoff` wait through `Atomics.waitAsync`. In workerd that promise sometimes settles outside a request, and the wait’s own `clearTimeout` then throws “Disallowed operation called within global scope”, which freezes the guest. `src/host/wait-async.ts` drops those out-of-request waitAsync results and lets the regular timer finish the wait. Worth reporting upstream.
+
+## License
+
+This project's own code is [MIT](LICENSE), Copyright 2026 Steve Faulkner.
+
+These files keep their original licenses:
+
+- `image/kw-sshd` is GPL-2.0-or-later, Copyright Pooya Parsa.
+- `image/alpine-ssh-image.patch` is a patch against [unkernel](https://github.com/pithings/unkernel), which is dual-licensed MIT AND GPL-2.0-only.
+- The fonts in `src/site/media` are SIL Open Font License (see the license files next to them).

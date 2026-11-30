@@ -1,0 +1,28 @@
+diff --git a/guest/distro/alpine/pins.sh b/guest/distro/alpine/pins.sh
+index 0e0b9c4..29effa5 100644
+--- a/guest/distro/alpine/pins.sh
++++ b/guest/distro/alpine/pins.sh
+@@ -12,4 +12,11 @@ ALPINE_APKS_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION%.*}/mai
+ ALPINE_APKS="
+ doas-6.8.2-r8.apk 7d35ce1a0a76de43f7621e2099e45bfd83e6d8cf667db657633ab1f374d05f72
+ doas-sudo-shim-0.2.0-r0.apk 731e5a2b9e564c66c10fa98f5db2dc8f8c55ae31017ec5068744d31116691822
++dropbear-2026.91-r0.apk 83547e6936b7c90b1625514bd3497d5c7152fcdb66bcae3b68a8e51fdfe31090
++utmps-libs-0.1.3.3-r0.apk d6487b6f260728969191314f6706d4cc62527370e757ec3ac6f7fee8ed38cf88
++skalibs-libs-2.15.0.0-r0.apk 7ea58fb512067402b519079fcce8a48381eb2b9c690341c4a017aa15f719c198
++bash-5.3.9-r1.apk 95f4f976bdf2f4ca18ff41c32916eb6d7b12a0dae12504d55d04427460d6542f
++libncursesw-6.6_p20260516-r0.apk 51a7aa4b3ec40b144d0801c0544e0a9f62e2a41d04b6067bb5e95786040741c6
++ncurses-terminfo-base-6.6_p20260516-r0.apk e0c546b9461bdce206a90bc720cb69aa4628b5a5b8d908c3e5084e00f28f6a9d
++readline-8.3.3-r1.apk 9f0ae0923c02b0d6aba62e9173542b65396ba3f0efefcbf087ea32f1120e7b34
+ "
+diff --git a/guest/distro/alpine/rootfs/etc/inittab b/guest/distro/alpine/rootfs/etc/inittab
+index 2b5a38c..ac5fdb8 100644
+--- a/guest/distro/alpine/rootfs/etc/inittab
++++ b/guest/distro/alpine/rootfs/etc/inittab
+@@ -14,5 +14,7 @@
+ ::sysinit:/etc/kw-binfmt.sh
+ hvc0::respawn:/usr/bin/kwbox tty login
+ ::respawn:/usr/bin/kwbox tty serve
++# dropbear (ssh) on the guest's loopback, for the host to reach over vsock
++::respawn:/usr/sbin/kw-sshd
+ ::ctrlaltdel:/sbin/reboot
+ ::shutdown:/usr/lib/kw/shutdown

@@ -1,0 +1,21 @@
+# Local toolchain, builds, and Wrangler state
+node_modules/
+.wrangler/
+dist/
+.local/
+
+# Secrets — never commit these
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+src/certs/
+
+# Large guest images and program volumes (see README for how to build them)
+image/alpine-ssh.erofs
+*.erofs
+*.wasm
+!gateway/**/*.go
+
+# Logs and editor junk
+*.log
+.DS_Store

@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+# kw-sshd (unkernel-ssh addition): run dropbear on 127.0.0.1:22 (respawned by
+# init). The host provisions /run/kw-ssh/ (host_key, authorized_keys, then a
+# "ready" file); with no host it waits briefly and generates its own host key.
+
+mkdir -p /run/kw-ssh /etc/dropbear
+i=0
+while [ ! -e /run/kw-ssh/ready ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+key=/etc/dropbear/dropbear_ed25519_host_key
+if [ -s /run/kw-ssh/host_key ]; then
+	cat /run/kw-ssh/host_key > "$key"
+elif [ ! -s "$key" ]; then
+	dropbearkey -t ed25519 -f "$key" > /dev/null 2>&1
+fi
+chmod 600 "$key"
+for h in /home/user /root; do
+	[ -d "$h" ] || continue
+	mkdir -p "$h/.ssh"
+	if [ -s /run/kw-ssh/authorized_keys ]; then cat /run/kw-ssh/authorized_keys > "$h/.ssh/authorized_keys"; fi
+	chmod 700 "$h" "$h/.ssh"
+	chmod 600 "$h/.ssh/authorized_keys" 2>/dev/null
+done
+chown -R user:user /home/user/.ssh 2>/dev/null
+grep -qx /bin/sh /etc/shells 2>/dev/null || echo /bin/sh >> /etc/shells
+exec dropbear -F -E -s -j -k -r "$key" -p 127.0.0.1:22

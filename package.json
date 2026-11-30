@@ -1,0 +1,26 @@
+{
+  "name": "computerplease",
+  "version": "0.0.1",
+  "description": "Linux (unkernel, wasm) in a Durable Object, reachable over SSH via Spectrum and a Worker",
+  "type": "module",
+  "dependencies": {
+    "@earendil-works/chord": "~1.6.1",
+    "@earendil-works/pi-ai": "~1.6.1",
+    "@earendil-works/pi-durable": "~1.6.1",
+    "@earendil-works/pi-schema": "~1.6.1",
+    "agents": "^0.34.1",
+    "unkernel": "0.2.0-261127-3b71fa5"
+  },
+  "private": true,
+  "devDependencies": {
+    "wrangler": "4.169.0",
+    "ws": "8.21.0"
+  },
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "deploy": "wrangler deploy",
+    "dry-run": "wrangler deploy --dry-run --outdir dist",
+    "prepare:demo": "python3 scripts/prepare.py"
+  },
+  "license": "MIT"
+}

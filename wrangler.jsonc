@@ -1,0 +1,78 @@
+{
+  "name": "computerplease",
+  "main": "src/index.ts",
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "computerplease.dev", "custom_domain": true }
+  ],
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": [
+    "no_handle_cross_request_promise_resolution"
+  ],
+  "ai": { "binding": "AI" },
+  "define": {
+    "import.meta.url": "\"file:///unkernel/index.js\""
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "VM",
+        "class_name": "VM"
+      },
+      {
+        "name": "ADMISSION",
+        "class_name": "Admission"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "VM"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "Admission"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "type": "CompiledWasm",
+      "globs": [
+        "**/*.wasm"
+      ],
+      "fallthrough": true
+    },
+    {
+      "type": "Data",
+      "globs": [
+        "**/*.seed",
+        "**/site/media/*.png",
+        "**/site/media/*.woff2"
+      ],
+      "fallthrough": true
+    },
+    {
+      "type": "Text",
+      "globs": [
+        "**/site/*.css"
+      ],
+      "fallthrough": true
+    }
+  ],
+  "connect": [
+    {
+      "protocol": "tcp",
+      "port": 2222
+    }
+  ],
+  "assets": {
+    "directory": ".local/assets",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  }
+}
