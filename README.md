@@ -17,7 +17,7 @@ Spectrum TCP :22
       → SQLite (persistent disk)
 ```
 
-[Spectrum](https://developers.cloudflare.com/spectrum/how-to/route-tcp-traffic-to-a-worker/) accepts raw TCP on `ssh.computerplease.dev:22` and hands it to this Worker. The Worker’s `connect()` handler speaks SSH, verifies the client key, and sends the session to `VM.idFromName(fingerprint)`. That Durable Object boots a 64 MiB guest with a 128 MiB disk. There is also a WebSocket fallback at `/ws` for when raw TCP isn’t available (`scripts/ssh-proxy.mjs`).
+[Spectrum](https://developers.cloudflare.com/spectrum/how-to/route-tcp-traffic-to-a-worker/) accepts raw TCP on `ssh.computerplease.dev:22` and hands it to this Worker. The Worker’s `connect()` handler speaks SSH, verifies the client key, and sends the session to `VM.idFromName(fingerprint)`. That Durable Object boots a 64 MiB guest with a 128 MiB disk and 128 MiB of SQLite-backed swap. There is also a WebSocket fallback at `/ws` for when raw TCP isn’t available (`scripts/ssh-proxy.mjs`).
 
 ## The `agent` command
 
@@ -43,14 +43,16 @@ If you deploy your own copy, generate a CA with `scripts/gen-mitm-ca.sh` and put
 | Resource | Limit |
 | --- | --- |
 | Guest memory | 64 MiB |
+| Guest swap | 128 MiB in this object’s SQLite (`SWAP_MODE=sqlite`). Set `SWAP_MODE=none` to turn it off. |
 | Tenant disk | 128 MiB logical (about 101 MiB free at first boot) |
+| CPU | 5 minutes per invocation (`limits.cpu_ms`) |
 | Sessions | Two per VM |
 | New machines | 4 verified new keys per source IP per hour, 500 machines total |
 | Session time | 15 s to authenticate, 30 s to request a session, 2 minutes for first boot, 15 minutes idle, 1 hour lifetime |
 | `agent` | 30 prompts/hour and 150/day per machine, 16 tool turns per prompt, 12 KB of tool output, 60 s default / 300 s max command timeout |
 | Egress | Public IPv4 TCP ports 80 and 443, capped concurrent guest sockets |
 
-unkernel supports one live kernel per isolate thread. If another tenant is already running in the same isolate, a cold start waits briefly and then exits 75.
+unkernel supports one live kernel per isolate thread. The running guest holds a short lease and renews it every 500 ms. If the owner goes silent for more than 3 s, a waiting boot waits one more second and then takes the slot. If the slot is still busy after 8 s, a cold start exits 75.
 
 ## Run it locally
 
@@ -123,11 +125,19 @@ install -m 0644 vendor/build/distro/alpine.erofs "$project/image/alpine-ssh.erof
 
 Then rerun `npm run prepare:demo`. That step also downloads the pinned Codex 0.172.0 and bubblewrap musl binaries from GitHub releases, verifies their SHA-256, and builds the empty 128 MiB disk seed plus the read-only program volume. Those outputs land in `.local/` and are not committed.
 
-The Worker also pulls `unkernel.wasm` from the `unkernel` npm package at install time. That wasm is likewise not committed here.
+## Rebuild the swap-enabled kernel
+
+The Worker boots `kernel/unkernel-swap.wasm`, a rebuild of the pinned unkernel kernel with `CONFIG_SWAP`, ZSWAP, and ZRAM. That file is not in this repo. Build it with the steps in `kernel/README-swap.md`, or copy one you’ve already built into that path. The live kernel’s SHA-256 is `b167136933ed722b190c41050d6a2a966e4dc8600682f3e3a73c10ed1b45ceed`.
+
+The unkernel npm package still supplies the stock `unkernel.wasm` (no swap) at install time. That wasm is also not committed here. `npm ci` applies `patches/unkernel+0.2.0-261127-3b71fa5.patch` to the installed package.
 
 ## A note on `Atomics.waitAsync`
 
 unkernel can wake a short `poll_oneoff` wait through `Atomics.waitAsync`. In workerd that promise sometimes settles outside a request, and the wait’s own `clearTimeout` then throws “Disallowed operation called within global scope”, which freezes the guest. `src/host/wait-async.ts` drops those out-of-request waitAsync results and lets the regular timer finish the wait. Worth reporting upstream.
+
+## unkernel leak patch
+
+`npm ci` (and `npm run deploy`) apply `patches/*.patch` onto `node_modules` through `scripts/apply-patches.mjs`. The unkernel patch releases parked JSPI stacks when a kernel ends, so a stopped guest’s wasm memory can be collected. Without it, each reconnect left the previous guest’s memory in the isolate until the isolate reset.
 
 ## License
 
@@ -136,5 +146,5 @@ This project's own code is [MIT](LICENSE), Copyright 2026 Steve Faulkner.
 These files keep their original licenses:
 
 - `image/kw-sshd` is GPL-2.0-or-later, Copyright Pooya Parsa.
-- `image/alpine-ssh-image.patch` is a patch against [unkernel](https://github.com/pithings/unkernel), which is dual-licensed MIT AND GPL-2.0-only.
+- `image/alpine-ssh-image.patch`, `kernel/0001-wasm-kw_defconfig-enable-SWAP-ZSWAP-lz4-ZRAM-lz4-lzo.patch`, and `patches/unkernel+0.2.0-261127-3b71fa5.patch` are patches against [unkernel](https://github.com/pithings/unkernel), which is dual-licensed MIT AND GPL-2.0-only.
 - The fonts in `src/site/media` are SIL Open Font License (see the license files next to them).

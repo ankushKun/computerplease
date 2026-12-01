@@ -17,8 +17,9 @@
     "ws": "8.21.0"
   },
   "scripts": {
+    "postinstall": "node scripts/apply-patches.mjs",
     "dev": "wrangler dev --local",
-    "deploy": "wrangler deploy",
+    "deploy": "node scripts/apply-patches.mjs && wrangler deploy",
     "dry-run": "wrangler deploy --dry-run --outdir dist",
     "prepare:demo": "python3 scripts/prepare.py"
   },

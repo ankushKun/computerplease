@@ -1,0 +1,67 @@
+--- a/node_modules/unkernel/dist/_chunks/core.mjs
++++ b/node_modules/unkernel/dist/_chunks/core.mjs
+@@ -15080,7 +15080,7 @@
+ 				return ERRNO.SUCCESS;
+ 			},
+ 			poll_oneoff: new WebAssembly.Suspending((inp, out, nsubs, nevents) => {
+-				if (k.result) return never();
++				if (k.result) return stackDropped();
+ 				if (!nsubs) return ERRNO.INVAL;
+ 				const subs = w.subscriptions(inp, nsubs);
+ 				const now = w.ready(subs);
+@@ -15104,7 +15104,7 @@
+ 						if (timer !== null) clearTimeout(timer);
+ 						k.idleWake = null;
+ 						k.poller?.awake();
+-						if (k.result) return;
++						if (k.result) return resolve(stackDropped());
+ 						w.writeEvents(out, nevents, w.ready(subs));
+ 						resolve(ERRNO.SUCCESS);
+ 					};
+@@ -15115,13 +15115,13 @@
+ 				});
+ 			}),
+ 			sched_yield: new WebAssembly.Suspending(() => {
+-				if (k.result) return never();
++				if (k.result) return stackDropped();
+ 				k.stats.yields++;
+-				return yieldToEventLoop().then(() => k.result ? never() : ERRNO.SUCCESS);
++				return yieldToEventLoop().then(() => k.result ? stackDropped() : ERRNO.SUCCESS);
+ 			}),
+ 			proc_exit: new WebAssembly.Suspending((code) => {
+ 				w.exit(code);
+-				return never();
++				return stackDropped();
+ 			})
+ 		};
+ 	}
+@@ -16962,6 +16962,11 @@
+ 			this.conRing?.close();
+ 			this.profiler?.stop();
+ 			this.result = res;
++			// Suspended JSPI stacks are GC roots in V8: a stack parked on a
++			// promise that never settles keeps its wasm instance and the whole
++			// guest Memory alive for the isolate's lifetime. Unwind them all.
++			for (const task of [...this.resumers.keys()]) dropStack(this.resumers, task);
++			queueMicrotask(() => this.wake());
+ 			const w = this.snapshotWaiter;
+ 			this.snapshotWaiter = null;
+ 			w?.reject(/* @__PURE__ */ new Error(`snapshot: the kernel ended before its consistent point (${res.reason})`));
+@@ -17488,7 +17493,7 @@
+ 		this.heldDurable = null;
+ 		this.stop({ reason: "stopped after a snapshot" });
+ 		w.resolve(snap);
+-		return never();
++		return stackDropped();
+ 	}
+ 	#leaveHold(heldAt) {
+ 		this.snapshotHeld = false;
+@@ -17525,7 +17530,7 @@
+ 			},
+ 			wasm_snapshot_point: new WebAssembly.Suspending((result, blocker, freeMap, freeBits) => k.snapshotPoint(result, blocker, freeMap, freeBits)),
+ 			wasm_switch_to: new WebAssembly.Suspending((prev, next, isNew, prevDead) => {
+-				if (k.result) return never();
++				if (k.result) return stackDropped();
+ 				k.stats.switches++;
+ 				const parked = prevDead ? stackDropped() : new Promise((r) => k.resumers.set(prev, r));
+ 				if (isNew) {

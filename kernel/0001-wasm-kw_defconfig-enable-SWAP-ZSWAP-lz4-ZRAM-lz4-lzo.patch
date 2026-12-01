@@ -1,0 +1,33 @@
+From 988f4a9b5cb67da71ad031c453edb3908b5f025c Mon Sep 17 00:00:00 2001
+From: swap <swap@local>
+Date: Mon, 30 Nov 2026 13:22:47 -0600
+Subject: [PATCH] wasm: kw_defconfig: enable SWAP, ZSWAP (lz4), ZRAM (lz4, lzo)
+
+---
+ arch/wasm/configs/kw_defconfig | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/arch/wasm/configs/kw_defconfig b/arch/wasm/configs/kw_defconfig
+index 89b3be4f2..e09ecbb62 100644
+--- a/arch/wasm/configs/kw_defconfig
++++ b/arch/wasm/configs/kw_defconfig
+@@ -39,7 +39,15 @@ CONFIG_USERFAULTFD=y
+ # CONFIG_BPF_SYSCALL is not set
+ # ELF core dumps, their notes from the ptrace regsets (gdb prog core)
+ CONFIG_COREDUMP=y
+-# CONFIG_SWAP is not set
++CONFIG_SWAP=y
++CONFIG_ZSWAP=y
++CONFIG_ZSWAP_COMPRESSOR_DEFAULT_LZ4=y
++CONFIG_ZSMALLOC=y
++CONFIG_ZRAM=y
++CONFIG_ZRAM_BACKEND_LZ4=y
++CONFIG_ZRAM_BACKEND_LZO=y
++CONFIG_CRYPTO_LZ4=y
++CONFIG_CRYPTO_LZO=y
+ # CONFIG_COMPAT_BRK is not set
+ # CONFIG_MODULES is not set
+ CONFIG_SECCOMP=y
+-- 
+2.47.3
+
